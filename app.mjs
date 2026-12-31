@@ -1,4 +1,5 @@
 import {day,iso,dateAt,clock,plus,wd,labels,recurrence,week,forDay,instances,postpone,mark,parseInput,compare,decode,encode} from './core.mjs'
+import {parseCode,connect,synchronize} from './lan.mjs'
 const $=id=>document.getElementById(id), el=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n}
 const glyphs={
  today:'M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
@@ -33,26 +34,32 @@ function show(title,message,buttons){
   $('action').showModal()
 }
 const keyStore='lifeMemo.v3:'+new URL('.',location.href).pathname, content=$('content'), today=()=>day(Date.now())
+let link=null
 let rows=[],dirty=new Set(),page='today',selected=today(),query='',filter='',savedText,blocked=false,ready=false
 function warn(msg){$('warning').hidden=false;$('warning').textContent=msg}
 function load(){
   try{
     savedText=localStorage.getItem(keyStore)
     rows=savedText?decode(savedText):[]
+    if(savedText)link=JSON.parse(savedText).link??null
     if(savedText)dirty=new Set(JSON.parse(savedText).pendingIDs??rows.map(r=>r.id))
   }catch{blocked=true;warn('無法讀取手機資料，已停止寫入。請勿清除網站資料。')}
 }
-function save(next,confirmed=new Set()){
+function save(next,confirmed=new Set(),target=undefined){
   if(blocked)return false
   try{
     if(localStorage.getItem(keyStore)!==savedText)throw Error('另一個視窗已修改資料，請重新整理。')
     // Store both sets in one write. Sharing a file does not imply Mac accepted it.
     const prev=new Map(rows.map(r=>[r.id,r]))
     const pending=next.filter(r=>!confirmed.has(r.id)&&(dirty.has(r.id)||prev.get(r.id)!==r)).map(r=>r.id)
-    const value=JSON.stringify({schemaVersion:3,records:next,pendingIDs:pending})
+    const localEdit=target===undefined
+    const nextLink=localEdit?(link?{...link,changed:true}:null):target
+    const value=JSON.stringify({schemaVersion:3,records:next,pendingIDs:pending,link:nextLink})
     decode(value)
     localStorage.setItem(keyStore,value)
-    savedText=value;rows=next;dirty=new Set(pending);return true
+    savedText=value;rows=next;dirty=new Set(pending);link=nextLink
+    if(link&&localEdit){waiting=[];choices={};statusText('變更已儲存，等待同步。');schedule()}
+    return true
   }catch(err){warn(err.name==='QuotaExceededError'?'手機網頁儲存空間不足，請先匯出備份。':err.message);return false}
 }
 function update(r){
@@ -69,7 +76,7 @@ $('find').append(icon('search'))
 $('find').onclick=()=>{go('all');$('query').focus()}
 function render(){
   $('heading').textContent=page==='today'?(selected===today()?'今天':formatDay(selected).split('星')[0]):({calendar:'行事曆',all:'全部紀錄',sync:'與 Mac 交換'})[page]
-  $('subtitle').textContent=page==='all'?rows.length+' 筆紀錄':page==='sync'?'手動同步 · 本機儲存':formatDay(selected)
+  $('subtitle').textContent=page==='all'?rows.length+' 筆紀錄':page==='sync'?'本機儲存 · 私人連線':formatDay(selected)
   const nav=document.querySelector('nav')
   nav.replaceChildren()
   for(const [id,text] of Object.entries(pages)){
@@ -271,7 +278,7 @@ form.onsubmit=e=>{
   if(reset&&current.changes.length)show('重設既有狀態？','日期或重複規則變更會清除過去各次的完成、延後和跳過狀態。',[['重設並儲存',apply,'danger']])
   else apply()
 }
-$('delete').onclick=()=>show('從手機移除？',current.title+'\n不會刪除 Mac 上的紀錄。',[[current.recurrence==='none'?'確認刪除':'刪除整個系列',()=>{
+$('delete').onclick=()=>show('從手機移除？',current.title+(link?'\n已同步的紀錄會在「交換」再次確認是否從 Mac 刪除。':'\n不會刪除 Mac 上的紀錄。'),[[current.recurrence==='none'?'確認刪除':'刪除整個系列',()=>{
   if(save(rows.filter(r=>r.id!==current.id))){$('sheet').close();render();toast('已從手機移除')}
 },'danger']])
 async function send(items,share=true){
@@ -307,10 +314,105 @@ $('file').onchange=async e=>{
     show('檢查匯入內容','新增 '+fresh.length+' 筆　相同 '+same+' 筆　衝突 '+conflicts.length+' 筆'+(conflicts.length?'\n\n有不同版本的紀錄\n'+conflicts.slice(0,5).map(r=>'・'+r.title).join('\n'):'')+'\n\n不會刪除既有紀錄。',choices)
   }catch(error){show('未匯入資料',error instanceof SyntaxError?'無法讀取 JSON，請重新匯出。':error.message,[])}
 }
+let choices={},waiting=[],busy=false,runTimer,summaryText=''
+function statusText(text){
+  summaryText=text
+  if($('syncStatus'))$('syncStatus').textContent=text
+  if(link)$('mode').textContent=waiting.length?'待確認 '+waiting.length:link.paused?'同步暫停':busy?'同步中':link.changed?'待同步':summaryText.startsWith('無法')||summaryText.startsWith('配對已')?'連線中斷':'已配對'
+  else $('mode').textContent=''
+}
+function schedule(delay=900){
+  clearTimeout(runTimer)
+  if(link&&!link.paused)runTimer=setTimeout(()=>syncNow(),delay)
+}
+async function syncNow(manual=false){
+  if(!link||link.paused||busy||blocked||document.hidden||$('sheet').open||$('action').open)return
+  if(waiting.length&&!manual)return
+  const original=savedText
+  const current=()=>original===savedText&&localStorage.getItem(keyStore)===original&&!$('sheet').open&&!$('action').open
+  busy=true;statusText('正在與 Mac 比對…')
+  try{
+    const result=await synchronize(link,rows,choices,current)
+    if(!result||!current()){
+      if(link&&!link.paused){statusText('本機有變更，稍後再比對。');schedule()}
+      return
+    }
+    if(result.conflicts?.length){
+      waiting=result.conflicts
+      statusText('有 '+waiting.length+' 筆變更或刪除需確認。')
+      if(page==='sync')render()
+      else toast('請至「交換」確認 '+waiting.length+' 筆變更')
+      return
+    }
+    waiting=[];choices={}
+    if(!result.unchanged){
+      if(!save(result.rows,new Set(result.rows.map(r=>r.id)),result.link))throw Error('手機寫入失敗。請先備份，檢查儲存空間後再試。')
+      render()
+    }
+    statusText('已與 Mac 同步 · '+new Date().toLocaleTimeString('zh-TW'))
+  }catch(e){if(link&&!link.paused)statusText(e.message)}
+  finally{busy=false;statusText(summaryText)}
+}
+function version(r){
+  if(!r)return '已刪除'
+  return [r.title,day(r.date),r.time&&clock(r.time),r.endTime&&('至 '+clock(r.endTime)),labels[r.type],recurrence[r.recurrence]+(r.weeklyDays?.map(d=>week[d-1]).join('')||''),r.notes,
+    r.isCompleted?'已完成':'',r.changes.length?'例外 '+r.changes.map(c=>day(c.original)+' '+({done:'完成',skipped:'跳過',pending:'待辦'}[c.state])+(c.movedTo?' 延後至 '+new Date(c.movedTo).toLocaleString('zh-TW'):'')).join('、'):'',
+    r.reminderEnabled?'提醒 '+(r.advanceMinutes||[]).join('、'):'無提醒'].filter(Boolean).join(' · ')
+}
+function pairingPanel(){
+  const box=el('section','panel')
+  box.append(el('h2','','區域網路自動同步'))
+  const info=el('p','',summaryText||(link?(link.paused?'已暫停':link.last?'上次同步 '+new Date(link.last).toLocaleString('zh-TW'):'等待連線'):'未配對 · 僅保存在本機'))
+  info.id='syncStatus';info.setAttribute('role','status');box.append(info)
+  if(!link){
+    box.append(el('p','','請從 iPhone 主畫面開啟本程式配對。Mac「設定與備份 → iPhone 同步」啟用後，安裝並信任該 Mac 的專用憑證，再貼上一次性配對資料。'))
+    const field=el('input')
+    field.type='password';field.placeholder='貼上 Mac 配對資料';field.autocomplete='off';field.id='pairCode'
+    field.setAttribute('aria-label','Mac 配對資料')
+    const pair=btn('配對我的 Mac',()=>{
+      try{
+        const value=field.value.trim(),{host}=parseCode(value)
+        show('連接 '+host+'？','確認是自己的 Mac。配對後會透過區網交換兩端所有紀錄，衝突與刪除需確認。請先備份。',[['確認配對並同步',async()=>{
+          if(busy)return
+          pair.disabled=true;busy=true;statusText('正在連線…')
+          try{
+            const target=await connect(value)
+            if(!save(rows,new Set(),target))throw Error('配對無法保存。請在 Mac 解除配對後重試。')
+            field.value='';summaryText='';render();schedule(10)
+          }catch(e){statusText(e.message)}
+          finally{busy=false;pair.disabled=false}
+        },'primary']])
+      }catch(e){statusText(e.message)}
+    },'primary')
+    box.append(field,pair)
+  }else{
+    box.append(el('p','',link.host+' · 同一網路且 App 在前景時自動同步。'))
+    if(waiting.length&&!link.paused){
+      const {p,m,key}=waiting[0]
+      const choose=where=>{choices[key]=where;waiting=waiting.slice(1);summaryText=waiting.length?'還有 '+waiting.length+' 筆需確認。':'';render();if(!waiting.length)schedule(10)}
+      box.append(el('h3','','待確認 · '+(p||m).title),el('p','','手機　'+version(p)),el('p','','Mac　'+version(m)),
+        btn(p?'採用手機版本':'同步刪除 Mac 這筆',()=>choose('phone'),p?'secondary':'danger'),
+        btn(m?'採用 Mac 版本':'同步刪除手機這筆',()=>choose('mac'),m?'secondary':'danger'))
+    }
+    if(!link.paused)box.append(btn('立即同步',()=>syncNow(true),'primary'))
+    box.append(btn(link.paused?'繼續自動同步':'暫停自動同步',()=>{
+      if(save(rows,new Set(),{...link,paused:!link.paused})){
+        summaryText='';render();statusText(link.paused?'已暫停':'準備同步');schedule(10)
+      }
+    },'secondary'))
+    box.append(btn('移除手機配對',()=>show('停止同步？','本機紀錄會保留。請同時在 Mac 解除配對，讓舊配對資料停止使用。若不再同步，請在 iPhone 移除憑證。',[['從手機移除配對資料',()=>{
+      if(save(rows,new Set(),null)){
+        summaryText='';waiting=[];choices={};statusText('');render()
+      }
+    },'danger']]),'secondary'))
+  }
+  return box
+}
+
 function exchange(){
   const first=el('section','panel'),status=el('div','status','本機共 '+rows.length+' 筆')
   status.prepend(icon('device'))
-  first.append(status,el('p','',ready?'離線介面已就緒。資料只保存在目前的網頁 App，請定期另存 JSON。':'資料存在目前瀏覽器，尚未確認離線快取。請定期另存 JSON。'))
+  first.append(status,el('p','',ready?'離線介面已就緒。資料保存在網頁 App，配對後也會同步到 Mac。請定期另存 JSON。':'資料存在目前瀏覽器，尚未確認離線快取。請定期另存 JSON。'))
   const second=el('section','panel')
   second.append(el('h2','','手機 → Mac'),el('p','','透過 AirDrop 傳送，或自行存到「檔案」。在 Mac 版選「匯出與匯入 → 匯入 JSON 備份」。'))
   const pending=rows.filter(r=>dirty.has(r.id))
@@ -322,10 +424,10 @@ function exchange(){
   const third=el('section','panel')
   third.append(el('h2','','Mac → 手機'),el('p','','先在 Mac 版匯出 JSON 備份，將檔案傳到手機。匯入前可以查看新增和衝突筆數。'),btn('選取 JSON 備份',()=>$('file').click(),'secondary'))
   const help=el('section','panel')
-  help.append(el('h3','','交換之前'),el('p','','目前為手動合併，不會自動上傳。JSON 包含完整原文，請只交給自己的裝置。兩端先各備份一次，避免互相覆蓋。刪除不會跨裝置傳遞。'),el('p','','手機版不會自行發出提醒。將紀錄匯入 Mac 後，由 Mac 排程。'))
+  help.append(el('h3','','交換之前'),el('p','','下方檔案可供手動合併與備份。JSON 包含完整原文，請只交給自己的裝置。兩端先各備份一次，避免互相覆蓋。檔案不會傳遞刪除。'),el('p','','手機版不會自行發出提醒。同步或匯入 Mac 後，由 Mac 排程。'))
   const full=el('section','panel')
   full.append(el('h2','','手機完整備份'),el('p','','包含全部 '+rows.length+' 筆紀錄。若只要更新 Mac，請用上方的「只傳手機變更」。'),exportButton)
-  content.append(first,second,third,full,help)
+  content.append(pairingPanel(),first,second,third,full,help)
 }
 let lastToday=today()
 function refreshDay(){
@@ -337,8 +439,13 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshDay
 window.addEventListener('storage',e=>{if(e.key===keyStore||e.key===null)warn('其他視窗已更新紀錄。請重新整理後繼續使用。')})
 setInterval(refreshDay,60000)
 load();render()
+statusText(link?.paused?'已暫停':'')
+schedule(100)
+setInterval(()=>syncNow(),20000)
+window.addEventListener('online',()=>schedule(100))
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)schedule(100)})
 if('serviceWorker' in navigator){
   navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{
-    ready=true;if(page==='sync')render()
+    ready=true;if(page==='sync'&&!$('pairCode')?.value)render()
   }).catch(()=>warn('本次無法快取離線介面。請檢查安全連線後重試。'))
 }

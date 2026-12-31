@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="生活備忘錄">
 <meta name="referrer" content="no-referrer">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://*.local:49327; img-src 'self' blob:; script-src 'self'; style-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <link rel="manifest" href="./app.webmanifest">
 <link rel="apple-touch-icon" href="./apple-touch-icon.png">
 <link rel="icon" href="./icon-192.png">
@@ -36,9 +36,9 @@
     <fieldset id="schedule">
       <label>重複<select id="repeat"></select></label>
       <div id="weekdays"></div>
-      <label class="check"><input id="alert" type="checkbox">匯入 Mac 後到點提醒</label>
+      <label class="check"><input id="alert" type="checkbox">由 Mac 到點提醒</label>
       <div id="leads"></div>
-      <small>手機網頁版不會發出到點通知。提醒設定會隨檔案交給 Mac。</small>
+      <small>手機網頁版不會發出到點通知。同步或匯入後由 Mac 排程。</small>
     </fieldset>
     <label>備註<textarea id="notes" rows="3" placeholder="加入細節…"></textarea></label>
     <p id="error" role="alert"></p>
