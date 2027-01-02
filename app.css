@@ -13,6 +13,14 @@ main{padding:0 16px;margin-top:-18px}h2{font-size:18px}h3{font-size:16px}.card,.
 .day .festival{color:#b7432d;font-weight:600}
 .day .newmoon,.day .term{color:var(--teal);font-weight:600}
 .day.on .lunar{color:#fff}.day.on .festival{color:#ffe4aa}
+.day.day-off b{color:#c03337}
+.day.work-saturday b,.day .makeup{color:var(--ink)}
+.day .makeup{font-weight:600}
+.day.on.day-off,.day.on.work-saturday{background:#edf7f4;box-shadow:inset 0 0 0 2px var(--teal)}
+.day.on.day-off :is(span,.lunar),.day.on.work-saturday span{color:var(--teal)}
+.day.on.day-off .festival{color:#a92a29}
+.day.on.work-saturday .makeup{color:var(--ink)}
+.day.on:is(.day-off,.work-saturday) .dots i{background:var(--accent)}
 .lunar-detail{margin:9px 7px 0;border-top:1px solid var(--line);padding:9px 0 1px;text-align:center;font-size:13px;color:var(--teal);line-height:1.5}
 @media(max-width:355px){.day .lunar{font-size:10px}}
 .day.out{opacity:.4}.dow{text-align:center;padding:4px 0}.monthnav{justify-content:space-between;padding:0 4px 8px}.monthnav button{width:38px;height:34px}.monthnav strong{margin-right:auto;margin-left:8px}

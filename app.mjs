@@ -105,7 +105,8 @@ function render(){
 function annotateDay(key){
   // Treat the visible date as a civil day, including in time zones with daylight saving.
   const [y,m,d]=key.split('-').map(Number),year=almanac.years[y]
-  if(!year||!almanac.years[y-1])return {caption:'',kind:'',detail:''}
+  const weekend=[1,7].includes(wd(key))
+  if(!year||!almanac.years[y-1])return {caption:'',kind:'',detail:'',dayOff:weekend}
   const index=Date.UTC(y,m-1,d)/86400000
   const lunarYear=index<year.start?almanac.years[y-1]:year
   let offset=index-lunarYear.start,slot=1
@@ -128,10 +129,26 @@ function annotateDay(key){
     almanac.fixed[m*100+d],
     m===5&&d>=8&&d<=14&&wd(key)===1&&'母親節'
   ].filter(Boolean)
-  const detail=[name,...holidays,term!=='清明節'&&term].filter(Boolean).join(' · ')
-  const kind=holidays.length?'festival':offset===0?'newmoon':term?'term':''
-  const caption=almanac.short[holidays[0]]||holidays[0]||(offset===0?'初一':term||lunarDay)
-  return {caption,kind,detail}
+  const office=almanac.office,rule=office.days[y*10000+m*100+d]
+  const makeup=rule==='補班',afterSchedule=y>office.last
+  const littleEve=index+2===year.start
+  const spring=!intercalary&&number===1&&offset<3
+  const futureHoliday=afterSchedule&&(
+    [101,228,404,501,928,1010,1025,1225].includes(m*100+d)
+    ||term==='清明節'||littleEve||index+1===year.start||spring
+    ||(!intercalary&&[505,815].includes(number*100+offset+1)))
+  const dayOff=!makeup&&(weekend||!!rule||futureHoliday)
+  if(littleEve&&(rule||afterSchedule))holidays.push('小年夜')
+  const festival=holidays[0]
+  if(term&&term!=='清明節')holidays.push(term)
+  if(rule&&rule!=='國定假日'){
+    if(!holidays.includes(rule))holidays.push(rule)
+  }else if(afterSchedule&&spring&&offset>0)holidays.push('春節')
+  const detail=[name,...holidays].join(' · ')
+  const adjustment=rule?.endsWith('補假')?'補假':({'補班':'補班','調整放假':'調休','放假':'放假'})[rule]
+  const kind=makeup?'makeup':adjustment||festival?'festival':offset===0?'newmoon':term?'term':''
+  const caption=adjustment||almanac.short[festival]||festival||(offset===0?'初一':term||lunarDay)
+  return {caption,kind,detail,dayOff}
 }
 function calendar(month){
   const container=el('section','calendar'+(month?' month':''))
@@ -153,6 +170,8 @@ function calendar(month){
     const k=plus(base,i),out=month&&k.slice(0,7)!==first.slice(0,7)
     const b=btn('',()=>{selected=k;render()},'day'+(selected===k?' on':'')+(out?' out':'')+(k===today()?' today':''))
     const note=annotateDay(k)
+    b.classList.toggle('day-off',note.dayOff)
+    b.classList.toggle('work-saturday',note.kind==='makeup')
     b.dataset.date=k
     b.setAttribute('aria-label',[formatDay(k),note.detail].filter(Boolean).join('，'));b.setAttribute('aria-pressed',selected===k?'true':'false')
     if(!month)b.append(el('span','',week[i]))
