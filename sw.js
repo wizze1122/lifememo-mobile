@@ -1,5 +1,5 @@
-const cacheName='lifememo-phone-v3-'+self.registration.scope
-const shell=['./','./index.html','./app.css','./app.mjs','./core.mjs','./lan.mjs','./hills.svg','./app.webmanifest','./apple-touch-icon.png','./icon-192.png','./icon-512.png']
+const cacheName='lifememo-phone-v4-'+self.registration.scope
+const shell=['./','./index.html','./app.css','./app.mjs','./core.mjs','./almanac.mjs','./lan.mjs','./hills.svg','./app.webmanifest','./apple-touch-icon.png','./icon-192.png','./icon-512.png']
 self.addEventListener('install',e=>e.waitUntil(caches.open(cacheName).then(c=>c.addAll(shell.map(path=>new Request(path,{cache:'reload'}))))))
 self.addEventListener('activate',e=>e.waitUntil((async()=>{
   for(const name of await caches.keys()) if(name.startsWith('lifememo-phone-') && name.endsWith(self.registration.scope) && name!==cacheName) await caches.delete(name)

@@ -1,5 +1,6 @@
 import {day,iso,dateAt,clock,plus,wd,labels,recurrence,week,forDay,instances,postpone,mark,parseInput,compare,decode,encode} from './core.mjs'
 import {parseCode,connect,synchronize} from './lan.mjs'
+import {almanac} from './almanac.mjs'
 const $=id=>document.getElementById(id), el=(tag,cls='',text='')=>{const n=document.createElement(tag);n.className=cls;n.textContent=text;return n}
 const glyphs={
  today:'M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
@@ -101,6 +102,37 @@ function render(){
   if(!list.length)empty(content)
   for(const it of list)content.append(card(it))
 }
+function annotateDay(key){
+  // Treat the visible date as a civil day, including in time zones with daylight saving.
+  const [y,m,d]=key.split('-').map(Number),year=almanac.years[y]
+  if(!year||!almanac.years[y-1])return {caption:'',kind:'',detail:''}
+  const index=Date.UTC(y,m-1,d)/86400000
+  const lunarYear=index<year.start?almanac.years[y-1]:year
+  let offset=index-lunarYear.start,slot=1
+  for(const length of lunarYear.lengths){
+    if(offset<length)break
+    offset-=length
+    slot++
+  }
+  const leap=lunarYear.leap
+  const intercalary=leap>0&&slot===leap+1
+  const number=leap>0&&slot>leap?slot-1:slot
+  const lunarDay=almanac.days[offset]
+  const name='農曆'+(intercalary?'閏':'')+almanac.names[number-1]+'月'+lunarDay
+  const start=(m-1)*2
+  const term=almanac.terms[[start,start+1].find(i=>year.terms[i]===d)]
+  const holidays=[
+    term==='清明節'&&term,
+    index+1===year.start&&'除夕',
+    !intercalary&&almanac.lunar[number*100+offset+1],
+    almanac.fixed[m*100+d],
+    m===5&&d>=8&&d<=14&&wd(key)===1&&'母親節'
+  ].filter(Boolean)
+  const detail=[name,...holidays,term!=='清明節'&&term].filter(Boolean).join(' · ')
+  const kind=holidays.length?'festival':offset===0?'newmoon':term?'term':''
+  const caption=almanac.short[holidays[0]]||holidays[0]||(offset===0?'初一':term||lunarDay)
+  return {caption,kind,detail}
+}
 function calendar(month){
   const container=el('section','calendar'+(month?' month':''))
   const grid=el('div','grid')
@@ -120,14 +152,18 @@ function calendar(month){
   for(let i=0;i<(month?42:7);i++){
     const k=plus(base,i),out=month&&k.slice(0,7)!==first.slice(0,7)
     const b=btn('',()=>{selected=k;render()},'day'+(selected===k?' on':'')+(out?' out':'')+(k===today()?' today':''))
-    b.setAttribute('aria-label',formatDay(k));b.setAttribute('aria-pressed',selected===k?'true':'false')
+    const note=annotateDay(k)
+    b.dataset.date=k
+    b.setAttribute('aria-label',[formatDay(k),note.detail].filter(Boolean).join('，'));b.setAttribute('aria-pressed',selected===k?'true':'false')
     if(!month)b.append(el('span','',week[i]))
     const dots=el('div','dots')
     for(const type of new Set(forDay(rows,k).map(it=>it.r.type)))dots.append(el('i',type))
-    b.append(el('b','',Number(k.slice(-2))),dots)
+    b.append(el('b','',Number(k.slice(-2))),el('small','lunar '+note.kind,note.caption),dots)
     grid.append(b)
   }
   container.append(grid)
+  const detail=annotateDay(selected).detail
+  if(detail)container.append(el('div','lunar-detail',detail))
   let touch
   grid.ontouchstart=e=>touch=e.touches[0]
   grid.ontouchend=e=>{if(!touch)return;const t=e.changedTouches[0],delta=t.clientX-touch.clientX;if(Math.abs(delta)>60&&Math.abs(t.clientY-touch.clientY)<40)shift(delta<0?1:-1);touch=null}
